@@ -674,6 +674,8 @@ def create_app(store: Store, engine: MemoryEngine | GraphRouter, llm: Any, cfg: 
 
     @app.delete("/v1/entities/{entity_id}")
     async def forget_entity(entity_id: str, company: Company, zone: Annotated[str | None, Query(max_length=120)] = None):
+        if company.get("kind") != "person" and not access.is_admin(store, company):
+            raise HTTPException(403, "only owners and admins erase memory; ask an owner or admin")
         z = access.zone_for(store, company, zone)
         async with worker.lock_for(company["id"]):
             company = {**(store.get_company(company["id"]) or company), "key_user_ref": company.get("key_user_ref")}
@@ -725,6 +727,8 @@ def create_app(store: Store, engine: MemoryEngine | GraphRouter, llm: Any, cfg: 
     async def delete_own_company(
         company: Company, x_confirm_delete: Annotated[str | None, Header()] = None
     ):
+        if company.get("kind") != "person" and not access.is_admin(store, company):
+            raise HTTPException(403, "only owners and admins erase all company memory; ask an owner or admin")
         if x_confirm_delete != company["id"]:
             raise HTTPException(400, "set header X-Confirm-Delete to your company_id to erase all company memory")
         return await _delete_company(company)

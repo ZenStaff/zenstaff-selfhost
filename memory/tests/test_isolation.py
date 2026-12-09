@@ -219,3 +219,29 @@ async def test_concurrent_requests_stay_isolated(env):
     b_ids = {w[k].uuid for k in ("dec_b", "prom_b")}
     for i, r in enumerate(results):
         assert ids(r["facts"]) <= (a_ids if i % 2 == 0 else b_ids)
+
+
+async def test_member_cannot_erase_company_or_entities(env):
+    """A non-admin member's key (bound to a user) must not erase company memory: not the whole
+    company (DELETE /v1/company) and not an entity in a zone it can read (DELETE /v1/entities/{id}).
+    The admin key path and personal keys are covered elsewhere."""
+    from tests.conftest import ADMIN
+
+    A = {"Authorization": f"Bearer {ADMIN}"}
+    w = await build_world(env)
+    r = await env.client.put(f"/admin/companies/{w['a']['id']}/access", headers=A, json={
+        "zones": [],
+        "members": [{"user_ref": "owner1", "admin": True, "company": True},
+                    {"user_ref": "member1", "company": True}]})
+    assert r.status_code == 200, r.text
+    r = await env.client.post(f"/admin/companies/{w['a']['id']}/keys?user_ref=member1", headers=A)
+    assert r.status_code == 201, r.text
+    member = {"Authorization": f"Bearer {r.json()['api_key']}"}
+
+    r = await env.client.delete(f"/v1/entities/{w['client_a'].uuid}", headers=member)
+    assert r.status_code == 403, r.text
+    r = await env.client.delete("/v1/company", headers={**member, "X-Confirm-Delete": w["a"]["id"]})
+    assert r.status_code == 403, r.text
+    # nothing was erased
+    assert (await env.client.get(f"/v1/entities/{w['client_a'].uuid}", headers=w["ha"])).status_code == 200
+    assert env.store.get_company(w["a"]["id"]) is not None
